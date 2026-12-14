@@ -113,10 +113,49 @@ Ezhilan namespaces MCP tools with the server name (e.g. `filesystem/read_file`) 
 
 ## Commands
 
+### One-command install
+
+```bash
+# After creating your GitHub repo and pushing Ezhilan there:
+curl -fsSL https://raw.githubusercontent.com/sarathirajanhere/Ezhilan/main/install.sh | sh
+
+# Or build manually
+cd /home/sarathirajan/Ezhilan
+go build -o /usr/local/bin/ezhilan ./cmd/ezhilan
+```
+
+### Interactive setup (first run)
+
+```bash
+ezhilan setup
+```
+
+Ezhilan will ask for:
+1. **LLM provider** — openai, anthropic, openrouter, or ollama
+2. **Model name** — e.g. `gpt-4o`, `claude-3-5-sonnet`, `llama3.1`
+3. **API base URL** — for OpenRouter or Ollama (optional for OpenAI/Anthropic)
+4. **API key** — stored in `~/.ezhilan/config/.env` (chmod 600, never shared)
+5. **Approval policy** — `auto`, `read` (default), or `all`
+6. **Cost budget** — max USD per session
+7. **Context budget** — per-agent token limit
+
+Then source the secrets and run:
+
+```bash
+source ~/.ezhilan/config/.env
+cd /path/to/your/project
+ezhilan run
+```
+
+### Core commands
+
 ```bash
 go run ./cmd/ezhilan --cmd version
 go run ./cmd/ezhilan --cmd init
 go run ./cmd/ezhilan --cmd run
+go run ./cmd/ezhilan --cmd resume --session <id>
+go run ./cmd/ezhilan --cmd dashboard
+go run ./cmd/ezhilan --cmd setup
 ```
 
 Set an API key before running:

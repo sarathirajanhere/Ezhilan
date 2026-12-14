@@ -7,6 +7,7 @@ import (
 
 	"ezhilan/internal/core"
 	"ezhilan/internal/dashboard"
+	"ezhilan/internal/setup"
 	"ezhilan/internal/tui"
 )
 
@@ -53,6 +54,11 @@ func main() {
 		go srv.Hub().Run()
 		if err := srv.Start(*dashboardAddr); err != nil {
 			fmt.Fprintf(os.Stderr, "dashboard failed: %v\n", err)
+			os.Exit(1)
+		}
+	case "setup":
+		if err := setup.Run(); err != nil {
+			fmt.Fprintf(os.Stderr, "setup failed: %v\n", err)
 			os.Exit(1)
 		}
 	default:
