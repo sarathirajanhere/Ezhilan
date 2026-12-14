@@ -2,3 +2,27 @@
 *.env
 .ezhilan/
 evals/results/
+
+# Built binaries
+ezhilan
+ezhilan.exe
+*.exe
+
+# Windows
+Zone.Identifier
+Thumbs.db
+desktop.ini
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Go
+vendor/
+*.test
+coverage.out
+
+# OS
+.DS_Store
