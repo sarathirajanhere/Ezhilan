@@ -1,0 +1,26 @@
+{
+  "name": "@sarathirajanhere/ezhilan",
+  "version": "1.0.0",
+  "description": "Ezhilan Agent Harness - global CLI installer",
+  "bin": {
+    "ezhilan": "bin/ezhilan"
+  },
+  "files": [
+    "bin/",
+    "scripts/"
+  ],
+  "scripts": {
+    "postinstall": "node scripts/download-client.js",
+    "preuninstall": "node scripts/preuninstall.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "ezhilan",
+    "agent",
+    "cli",
+    "automation"
+  ],
+  "license": "MIT"
+}
