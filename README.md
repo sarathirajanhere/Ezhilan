@@ -22,28 +22,31 @@ An agent harness built to fix what Claude Code, Codex CLI, and friends get wrong
 - **Isolated worktrees**: one task = one branch, own ports/DB, main checkout untouched until verified.
 - **Extensible**: MCP servers (stdio/HTTP/SSE), custom agents, slash commands, lifecycle hooks.
 
-## Status: Phase 4 (complete & verified)
+## Status
 
-- **CLI**: `ezhilan --cmd version | init | run | resume --session <id>`
+Implemented:
+- **CLI**: `ezhilan --cmd version | init | run | resume --session <id> | setup | dashboard`
 - **LLM providers**: OpenAI-compatible (OpenAI, OpenRouter, Ollama, vLLM) + Anthropic, stdlib HTTP, tool-calling on both
 - **Tools**: `read_file`, `write_file`, `multi_edit` (atomic), `shell` (persistent pipe-based session)
 - **MCP client**: stdio JSON-RPC client + HTTP/SSE client, initialize handshake, `tools/list`, `tools/call` (30s timeout)
-- **MCP bridge**: namespaced MCP tools (e.g. `filesystem/read_file`) exposed to the provider as native tools; auto-detect servers from `.ezhilan/config/servers.json`; supports both stdio and HTTP/SSE transports
-- **Subagents**: spawn with `/subagent <name>`, each with its own 30k token context budget; list with `/agents`, inspect context with `/subcontext <id>`, terminate with `/subkill <id>`. Subagents cannot spawn their own subagents (fan-out cap = 1), preventing runaway subagent loops.
-- **Token/cost meter**: cumulative input/output tokens and estimated USD cost shown in the TUI header (updated every provider response)
-- **Tool-calling loop**: provider requests tool calls → TUI executes (native or MCP) → results fed back → repeats (max 10 iterations)
-- **TUI**: bubbletea chat interface with message history, tool-result rendering, session id display, header shows provider, token usage, active subagent count
-- **Session persistence**: JSONL transcript under `.ezhilan/sessions/<id>.jsonl`, append-only (no duplication), loadable via `session.Load`
+- **MCP bridge**: namespaced MCP tools exposed to the provider as native tools; auto-detect servers from `.ezhilan/config/servers.json`; supports both stdio and HTTP/SSE transports
+- **Subagents**: spawn with `/subagent <name>`, each with its own 30k token context budget; list with `/agents`, inspect context with `/subcontext <id>`, terminate with `/subkill <id>`. Fan-out cap = 1.
+- **Token/cost meter**: cumulative input/output tokens and estimated USD cost shown in the TUI header
+- **Tool-calling loop**: provider requests tool calls → TUI executes → results fed back → repeats (max 10 iterations)
+- **TUI**: bubbletea chat interface with message history, tool-result rendering, session id display
+- **Session persistence**: JSONL transcript under `.ezhilan/sessions/<id>.jsonl`, append-only
 - **Checkpoints / undo**: auto-checkpoint before every file write/edit; `/undo` restores the most recent checkpoint
-- **Isolated worktrees**: `git worktree` per task, verify command in isolation, merge-or-discard workflow
 - **Provider selection**: `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` auto-detected
-- **Context management**: sliding window with auto-summarization, selective context retrieval by keyword relevance
-- **Self-healing**: retry with exponential backoff + jitter, circuit breaker (closed/open/half-open), provider failover (OpenAI↔Anthropic), rate limiting per provider
-- **Research**: web documentation fetching (`/research <topic>`), GitHub repository analysis (`/research-github <url>`), key findings extraction
-- **Subagent negotiation**: `/negotiate <topic>`, `/negotiations`, `/negotiate-msg <id> <msg>` — provider-independent agent discussion protocol
-- **Parallel execution**: `/parallel <cmd1> || <cmd2> || ...` — dependency-aware concurrent command execution
-- **Agent Skill Factory**: extract reusable workflows from sessions (`/skills`, `/skills-search`, `/skills-suggest`, `/skills-use`, `/skills-validate`)
-- **Benchmark Laboratory**: standard coding benchmarks (`/benchmarks`, `/benchmark-run <id>`, `/benchmark-results`, `/benchmark-compare <a> <b>`)
+- **Context management**: sliding window with auto-summarization
+- **Self-healing**: retry with exponential backoff, circuit breaker, provider failover
+- **Research**: web documentation fetching, GitHub repository analysis
+- **Subagent negotiation**: provider-independent agent discussion protocol
+- **Parallel execution**: dependency-aware concurrent command execution
+- **Agent Skill Factory**: extract reusable workflows from sessions
+
+Not yet benchmarked:
+- **Eval suite**: 10 tasks exist under `evals/tasks/` (4 bug fixes, 3 missing functions, 2 refactors, 1 read-before-edit), but `evals/results/` is empty — no baseline pass/fail results recorded yet
+- **Benchmark Laboratory**: commands exist (`/benchmarks`, `/benchmark-run`, etc.) but no benchmarks have been executed
 
 ## Subagent commands (TUI)
 
