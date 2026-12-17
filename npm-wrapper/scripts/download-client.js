@@ -20,20 +20,25 @@ const finalBin = path.join(targetDir, 'bin', 'ezhilan');
 
 function download(url, dest) {
   return new Promise((resolve, reject) => {
-    const file = fs.createWriteStream(dest);
-    https.get(url, (resp) => {
+    const req = https.get(url, (resp) => {
       if (resp.statusCode !== 200) {
+        resp.resume(); // consume response data to free memory
         reject(new Error(`Failed to download: HTTP ${resp.statusCode}`));
         return;
       }
+      const file = fs.createWriteStream(dest);
       resp.pipe(file);
       file.on('finish', () => {
         file.close();
         fs.chmodSync(dest, 0o755);
         resolve();
       });
-    }).on('error', (err) => {
-      fs.unlink(dest, () => {});
+      file.on('error', (err) => {
+        fs.unlink(dest, () => {});
+        reject(err);
+      });
+    });
+    req.on('error', (err) => {
       reject(err);
     });
   });
@@ -52,18 +57,22 @@ async function main() {
     console.log('  1. ezhilan setup   # configure your API key and preferences');
     console.log('  2. ezhilan run     # start the agent harness');
   } catch (err) {
-    // Fallback: use a locally-built binary if present (development mode)
+    // Fallback: use the locally-bundled binary (when installing from npm package
+    // without GitHub releases available)
     const fs = require('fs');
-    if (fs.existsSync(targetBin)) {
-      fs.chmodSync(targetBin, 0o755);
-      fs.copyFileSync(targetBin, finalBin);
-      fs.chmodSync(finalBin, 0o755);
-      console.log(`\n⚠️  GitHub download failed (${err.message}), using local binary instead.`);
-      console.log(`✅ Ezhilan installed at ${finalBin}`);
-      console.log('\nNext steps:');
-      console.log('  1. ezhilan setup   # configure your API key and preferences');
-      console.log('  2. ezhilan run     # start the agent harness');
-      return;
+    try {
+      const stat = fs.statSync(targetBin);
+      if (stat.isFile() && stat.size > 0) {
+        fs.chmodSync(targetBin, 0o755);
+        fs.chmodSync(finalBin, 0o755);
+        console.log(`\n✅ Ezhilan installed at ${finalBin} (using bundled binary)`);
+        console.log('\nNext steps:');
+        console.log('  1. ezhilan setup   # configure your API key and preferences');
+        console.log('  2. ezhilan run     # start the agent harness');
+        return;
+      }
+    } catch (e) {
+      // File doesn't exist or can't be stat'd
     }
     console.error(`\n❌ Failed to download Ezhilan binary: ${err.message}`);
     console.error('\nMake sure a release exists at:');
