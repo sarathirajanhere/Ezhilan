@@ -2,6 +2,12 @@
 /**
  * Post-install script for @sarathirajanhere/ezhilan npm package.
  * Downloads the prebuilt Ezhilan Go binary from GitHub Releases and installs it.
+ *
+ * File naming follows GoReleaser defaults:
+ *   ezhilan_linux_amd64.tar.gz
+ *   ezhilan_darwin_amd64.tar.gz
+ *   ezhilan_darwin_arm64.tar.gz
+ *   ezhilan_windows_amd64.zip
  */
 const fs = require('fs');
 const path = require('path');
@@ -9,20 +15,27 @@ const os = require('os');
 const https = require('https');
 const { execSync } = require('child_process');
 
-const VERSION = '1.0.0';
+const VERSION = '0.2.0';
 const REPO = 'sarathirajanhere/Ezhilan';
-const BIN_NAME = `ezhilan-${os.platform()}-${os.arch()}`;
-const DOWNLOAD_URL = `https://github.com/${REPO}/releases/download/v${VERSION}/${BIN_NAME}`;
+
+// Map Node.js os/arch to GoReleaser (Go) conventions
+const osMap = { linux: 'linux', darwin: 'darwin', win32: 'windows' };
+const archMap = { x64: 'amd64', arm64: 'arm64', ia32: '386' };
+
+const goOs = osMap[os.platform()] || os.platform();
+const goArch = archMap[os.arch()] || os.arch();
+const archiveName = `ezhilan_${goOs}_${goArch}${goOs === 'windows' ? '.zip' : '.tar.gz'}`;
+const downloadUrl = `https://github.com/${REPO}/releases/download/v${VERSION}/${archiveName}`;
 
 const targetDir = path.resolve(__dirname, '..');
-const targetBin = path.join(targetDir, 'bin', BIN_NAME);
+const targetArchive = path.join(targetDir, archiveName);
 const finalBin = path.join(targetDir, 'bin', 'ezhilan');
 
 function download(url, dest) {
   return new Promise((resolve, reject) => {
     const req = https.get(url, (resp) => {
       if (resp.statusCode !== 200) {
-        resp.resume(); // consume response data to free memory
+        resp.resume();
         reject(new Error(`Failed to download: HTTP ${resp.statusCode}`));
         return;
       }
@@ -30,7 +43,6 @@ function download(url, dest) {
       resp.pipe(file);
       file.on('finish', () => {
         file.close();
-        fs.chmodSync(dest, 0o755);
         resolve();
       });
       file.on('error', (err) => {
@@ -44,32 +56,77 @@ function download(url, dest) {
   });
 }
 
+function extractArchive(archivePath, destDir) {
+  if (archivePath.endsWith('.zip')) {
+    if (os.platform() === 'win32') {
+      execSync(`powershell -Command "Expand-Archive -Path '${archivePath}' -DestinationPath '${destDir}' -Force"`, { stdio: 'inherit' });
+    } else {
+      execSync(`unzip -o '${archivePath}' -d '${destDir}'`, { stdio: 'inherit' });
+    }
+  } else {
+    execSync(`tar -xzf '${archivePath}' -C '${destDir}'`, { stdio: 'inherit' });
+  }
+}
+
+function findBinary(dir) {
+  const entries = fs.readdirSync(dir);
+  for (const entry of entries) {
+    const full = path.join(dir, entry);
+    if (entry === 'ezhilan' || entry === 'ezhilan.exe') {
+      return full;
+    }
+    if (fs.statSync(full).isDirectory()) {
+      const found = findBinary(full);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
 async function main() {
-  console.log(`\n📦 Installing Ezhilan binary for ${os.platform()}-${os.arch()}...`);
+  console.log(`\n📦 Installing Ezhilan binary for ${goOs}-${goArch}...`);
 
   try {
-    await download(DOWNLOAD_URL, targetBin);
-    // Copy to the name npm bin expects
-    fs.copyFileSync(targetBin, finalBin);
+    await download(downloadUrl, targetArchive);
+
+    const tmpDir = path.join(targetDir, '.ezhilan-tmp');
+    fs.mkdirSync(tmpDir, { recursive: true });
+    extractArchive(targetArchive, tmpDir);
+
+    const binPath = findBinary(tmpDir);
+    if (!binPath) {
+      throw new Error(`Could not find 'ezhilan' binary inside ${archiveName}`);
+    }
+
+    fs.copyFileSync(binPath, finalBin);
     fs.chmodSync(finalBin, 0o755);
+
+    // Cleanup
+    fs.rmSync(targetArchive, { force: true });
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+
     console.log(`✅ Ezhilan installed at ${finalBin}`);
     console.log('\nNext steps:');
     console.log('  1. ezhilan setup   # configure your API key and preferences');
     console.log('  2. ezhilan run     # start the agent harness');
   } catch (err) {
-    // Fallback: use the locally-bundled binary (when installing from npm package
-    // without GitHub releases available)
-    const fs = require('fs');
+    // Fallback: use a locally-bundled binary if present
     try {
-      const stat = fs.statSync(targetBin);
+      const stat = fs.statSync(targetArchive);
       if (stat.isFile() && stat.size > 0) {
-        fs.chmodSync(targetBin, 0o755);
-        fs.chmodSync(finalBin, 0o755);
-        console.log(`\n✅ Ezhilan installed at ${finalBin} (using bundled binary)`);
-        console.log('\nNext steps:');
-        console.log('  1. ezhilan setup   # configure your API key and preferences');
-        console.log('  2. ezhilan run     # start the agent harness');
-        return;
+        const tmpDir = path.join(targetDir, '.ezhilan-tmp');
+        fs.mkdirSync(tmpDir, { recursive: true });
+        extractArchive(targetArchive, tmpDir);
+        const binPath = findBinary(tmpDir);
+        if (binPath) {
+          fs.copyFileSync(binPath, finalBin);
+          fs.chmodSync(finalBin, 0o755);
+          console.log(`\n✅ Ezhilan installed at ${finalBin} (using bundled binary)`);
+          console.log('\nNext steps:');
+          console.log('  1. ezhilan setup   # configure your API key and preferences');
+          console.log('  2. ezhilan run     # start the agent harness');
+          return;
+        }
       }
     } catch (e) {
       // File doesn't exist or can't be stat'd
@@ -78,7 +135,7 @@ async function main() {
     console.error('\nMake sure a release exists at:');
     console.error(`  https://github.com/${REPO}/releases/tag/v${VERSION}`);
     console.error('\nOr build locally:');
-    console.error('  GOOS=linux GOARCH=amd64 go build -o npm-wrapper/bin/ezhilan-linux-x64 ./cmd/ezhilan');
+    console.error('  GOOS=linux GOARCH=amd64 go build -o bin/ezhilan_linux_amd64 ./cmd/ezhilan');
     process.exit(1);
   }
 }

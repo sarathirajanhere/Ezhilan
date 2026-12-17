@@ -1,0 +1,55 @@
+project_name: ezhilan
+
+# Build configuration — produces binaries for Linux, macOS, and Windows
+builds:
+  - id: ezhilan
+    main: ./cmd/ezhilan
+    binary: ezhilan
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    goamd64:
+      - v1
+    env:
+      - CGO_ENABLED=0
+    ldflags:
+      - -s -w
+      - -X main.version={{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+# Archive configuration — tar.gz for Linux/macOS, zip for Windows
+archives:
+  - id: ezhilan-archive
+    builds:
+      - ezhilan
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    format: tar.gz
+    format_overrides:
+      - goos: windows
+        format: zip
+
+# Checksums for verification
+checksum:
+  name_template: "checksums.txt"
+
+# Snapshot naming for development builds
+snapshot:
+  name_template: "{{ .Tag }}-snapshot"
+
+# Changelog generation
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - '^docs:'
+      - '^test:'
+      - '^Merge pull request:'
+      - '^Merge branch:'
+
+# No Homebrew tap — npm is the distribution channel
+brews: []
+scoop: []

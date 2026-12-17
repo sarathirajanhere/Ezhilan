@@ -18,6 +18,7 @@ import (
 var (
 	apiKey      = flag.String("api-key", os.Getenv("OPENAI_API_KEY"), "LLM API key (or OPENAI_API_KEY env var)")
 	anthropicKey = flag.String("anthropic-key", os.Getenv("ANTHROPIC_API_KEY"), "Anthropic API key (or ANTHROPIC_API_KEY env var)")
+	baseURL     = flag.String("base-url", os.Getenv("NIM_BASE_URL"), "OpenAI-compatible base URL (or NIM_BASE_URL env var), e.g. https://integrate.api.nvidia.com/v1")
 	model       = flag.String("model", os.Getenv("EZHILAN_EVAL_MODEL"), "Model name (or EZHILAN_EVAL_MODEL env var)")
 	maxIters    = flag.Int("max-iters", 10, "Max iterations per task")
 	maxTokens   = flag.Int("max-tokens", 4000, "Max tokens per LLM response")
@@ -44,7 +45,7 @@ func main() {
 	if *anthropicKey != "" || strings.HasPrefix(*model, "claude") {
 		prov = providers.NewAnthropic(*anthropicKey)
 	} else {
-		prov = providers.NewOpenAI(*apiKey, "")
+		prov = providers.NewOpenAI(*baseURL, *apiKey)
 	}
 
 	cfg := evalrunner.Config{
