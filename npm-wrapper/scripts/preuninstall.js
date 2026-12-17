@@ -5,7 +5,7 @@
 const path = require('path');
 const fs = require('fs');
 
-const targetDir = path.dirname(require.resolve('@sarathirajanhere/ezhilan/package.json'));
+const targetDir = path.resolve(__dirname, '..');
 const binDir = path.join(targetDir, 'bin');
 
 try {
