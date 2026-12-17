@@ -90,7 +90,7 @@ Create `.ezhilan/config/servers.json`:
     {
       "name": "filesystem",
       "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/home/sarathirajan"]
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/path/to/your/files"]
     },
     {
       "name": "remote-server",
