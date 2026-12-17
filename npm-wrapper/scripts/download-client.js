@@ -15,7 +15,7 @@ const os = require('os');
 const https = require('https');
 const { execSync } = require('child_process');
 
-const VERSION = '0.2.1';
+const VERSION = '0.2.2';
 const REPO = 'sarathirajanhere/Ezhilan';
 
 // Map Node.js os/arch to GoReleaser (Go) conventions
