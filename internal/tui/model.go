@@ -46,6 +46,7 @@ import (
 
 	"ezhilan/internal/team/allocator"
 	"ezhilan/internal/team/blueprint"
+	"ezhilan/internal/team/client"
 	"ezhilan/internal/team/contract"
 	"ezhilan/internal/team/coordinator"
 	"ezhilan/internal/team/integration"
@@ -124,7 +125,9 @@ type model struct {
 	teamMessaging *messaging.Manager
 	teamIntegration *integration.Manager
 	teamCoordinator *coordinator.Coordinator
-	kg           *knowledgegraph.Graph
+	teamClient      *client.Client
+	teamConnected   bool
+	kg              *knowledgegraph.Graph
 	perfEngine   *performance.Engine
 	sess         *session.Session
 	ezhDir       string
@@ -139,7 +142,8 @@ type model struct {
 	toolIter     int // current provider<->tool round-trip count
 	focusTree    bool // which panel has focus: true = file tree, false = chat
 	planningMode bool // true when in planning mode
-}
+	pendingCall   *providers.ToolCall // stored when a tool call awaits /approve
+	}
 
 // initialModel creates a new TUI model.
 // If sessionID is non-empty, it resumes that existing session.
@@ -298,6 +302,47 @@ func initialModel(p providers.Provider, sessionID string) model {
 		// Ignore load errors — fresh coordinator
 	}
 
+	// Initialize team sync client if configured via environment variables.
+	var teamClient *client.Client
+	teamConnected := false
+	teamServerURL := os.Getenv("EZHILAN_TEAM_SERVER")
+	teamProjectID := os.Getenv("EZHILAN_TEAM_PROJECT")
+	teamMemberID := os.Getenv("EZHILAN_TEAM_MEMBER_ID")
+	teamMemberName := os.Getenv("EZHILAN_TEAM_MEMBER_NAME")
+	if teamServerURL != "" && teamProjectID != "" && teamMemberID != "" {
+		if teamMemberName == "" {
+			teamMemberName = teamMemberID
+		}
+		tc := client.New(client.Config{
+			ServerURL:   teamServerURL,
+			ProjectID:   teamProjectID,
+			MemberID:    teamMemberID,
+			MemberName:  teamMemberName,
+			HeartbeatInterval: 5 * time.Second,
+		})
+		// Set up event handlers for TUI display.
+		tc.OnPresenceUpdate = func(presences []client.Presence) {
+			// Presence updates are displayed in the team panel header.
+			_ = presences
+		}
+		tc.OnFileIntent = func(fi client.FileIntent) {
+			fmt.Fprintf(os.Stderr, "team: %s is editing %s (%s)\n", fi.MemberID, fi.FilePath, fi.Intent)
+		}
+		tc.OnDecisionCreated = func(d client.Decision) {
+			fmt.Fprintf(os.Stderr, "team: new decision: %s\n", d.Content)
+		}
+		tc.OnTaskClaimed = func(taskID, memberID string) {
+			fmt.Fprintf(os.Stderr, "team: task %s claimed by %s\n", taskID, memberID)
+		}
+		if err := tc.Connect(teamServerURL, 0); err != nil {
+			fmt.Fprintf(os.Stderr, "team: failed to connect to %s: %v\n", teamServerURL, err)
+		} else {
+			teamClient = tc
+			teamConnected = true
+			fmt.Fprintf(os.Stderr, "team: connected to %s (project=%s, member=%s)\n", teamServerURL, teamProjectID, teamMemberID)
+		}
+	}
+
 	return model{
 		provider:     p,
 		tools:        tools.NewRegistry(shellMgr),
@@ -333,6 +378,8 @@ func initialModel(p providers.Provider, sessionID string) model {
 		teamMessaging: teamMessaging,
 		teamIntegration: teamIntegration,
 		teamCoordinator: teamCoordinator,
+		teamClient:      teamClient,
+		teamConnected:   teamConnected,
 		kg:           kg,
 		perfEngine:   perfEngine,
 		cfg:          cfg,
@@ -505,11 +552,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 				}
 
-				// /approve: approve a pending tool call
+				// /approve: approve a pending tool call and execute it.
 				if text == "/approve" {
-					m.messages = append(m.messages, chatMessage{role: "system", content: "approval granted — retrying last tool call"})
-					return m, nil
-				}
+					if m.pendingCall != nil {
+						call := *m.pendingCall
+						m.pendingCall = nil
+						m.messages = append(m.messages, chatMessage{role: "system", content: "approval granted — executing " + call.Name})
+						return m, m.toolExecCmd(call)
+					}
+					m.messages = append(m.messages, chatMessage{role: "system", content: "no pending approval"})
+						return m, nil
+					}
 
 				// /retry: test retry with backoff
 				if text == "/retry" {
@@ -742,10 +795,81 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					}
 					m.messages = append(m.messages, chatMessage{role: "system", content: fmt.Sprintf("repository indexed: %d files\n%s", len(m.repo.Files), strings.Join(lines, "\n"))})
 					return m, nil
-				}
+					}
 
-				// /repo-search: search repository symbols
-				if strings.HasPrefix(text, "/repo-search ") {
+					// --- Team Sync commands ---
+					// /team status: show online members and their current tasks
+					if text == "/team status" {
+						if !m.teamConnected || m.teamClient == nil {
+							m.messages = append(m.messages, chatMessage{role: "system", content: "/team status: not connected to team server. Set EZHILAN_TEAM_SERVER, EZHILAN_TEAM_PROJECT, EZHILAN_TEAM_MEMBER_ID"})
+							return m, nil
+						}
+						m.messages = append(m.messages, chatMessage{role: "system", content: "/team status: team client connected (presence via WebSocket updates)"})
+						return m, nil
+					}
+
+					// /team tasks: list project tasks
+					if text == "/team tasks" {
+						if !m.teamConnected || m.teamClient == nil {
+							m.messages = append(m.messages, chatMessage{role: "system", content: "/team tasks: not connected to team server"})
+							return m, nil
+						}
+						m.messages = append(m.messages, chatMessage{role: "system", content: "/team tasks: use `ezhilan team-tasks --team-project-id <id>` from CLI"})
+						return m, nil
+					}
+
+					// /team intent <file>: announce editing a file
+					if strings.HasPrefix(text, "/team intent ") {
+						if !m.teamConnected || m.teamClient == nil {
+							m.messages = append(m.messages, chatMessage{role: "system", content: "/team intent: not connected to team server"})
+							return m, nil
+						}
+						filePath := strings.TrimSpace(strings.TrimPrefix(text, "/team intent "))
+						if err := m.teamClient.SendFileIntent(filePath, "edit"); err != nil {
+							m.err = err
+							return m, nil
+						}
+						m.messages = append(m.messages, chatMessage{role: "system", content: fmt.Sprintf("/team intent: announced editing %s", filePath)})
+						return m, nil
+					}
+
+					// /team decision <text>: record a shared decision
+					if strings.HasPrefix(text, "/team decision ") {
+						if !m.teamConnected || m.teamClient == nil {
+							m.messages = append(m.messages, chatMessage{role: "system", content: "/team decision: not connected to team server"})
+							return m, nil
+						}
+						content := strings.TrimSpace(strings.TrimPrefix(text, "/team decision "))
+						if err := m.teamClient.SendDecision(content); err != nil {
+							m.err = err
+							return m, nil
+						}
+						m.messages = append(m.messages, chatMessage{role: "system", content: fmt.Sprintf("/team decision: recorded: %s", content)})
+						return m, nil
+					}
+
+					// /team context: show shared project decisions for agent context
+					if text == "/team context" {
+						if !m.teamConnected || m.teamClient == nil {
+							m.messages = append(m.messages, chatMessage{role: "system", content: "/team context: not connected to team server"})
+							return m, nil
+						}
+						decisions, err := m.teamClient.GetDecisionsContext()
+						if err != nil {
+							m.err = err
+							return m, nil
+						}
+						var lines []string
+						lines = append(lines, "# Shared Project Decisions")
+						lines = append(lines, "Load these into agent context before starting work:")
+						lines = append(lines, "")
+						for _, d := range decisions {
+							lines = append(lines, fmt.Sprintf("- [%s] %s (by %s)", d.CreatedAt.Format("2006-01-02 15:04"), d.Content, d.AuthorID))
+						}
+						m.messages = append(m.messages, chatMessage{role: "system", content: strings.Join(lines, "\n")})
+						return m, nil
+					}
+					if strings.HasPrefix(text, "/repo-search ") {
 					query := strings.TrimSpace(strings.TrimPrefix(text, "/repo-search "))
 					if query == "" {
 						m.messages = append(m.messages, chatMessage{role: "system", content: "usage: /repo-search <query>"})
@@ -1979,7 +2103,7 @@ func (m model) continueToolLoop(msg toolMsg) tea.Cmd {
 }
 
 // executeToolCalls runs each tool call from the provider and returns results as toolMsgs.
-func (m model) executeToolCalls(calls []providers.ToolCall) tea.Cmd {
+func (m *model) executeToolCalls(calls []providers.ToolCall) tea.Cmd {
 	cmds := make([]tea.Cmd, 0, len(calls))
 	for _, call := range calls {
 		cmds = append(cmds, m.toolExecCmd(call))
@@ -1989,12 +2113,14 @@ func (m model) executeToolCalls(calls []providers.ToolCall) tea.Cmd {
 
 // toolExecCmd returns a tea.Cmd that executes one tool call using the model's registry.
 // Namespaced calls (e.g. "filesystem/read_file") route to MCP servers; others to native tools.
-func (m model) toolExecCmd(call providers.ToolCall) tea.Cmd {
+func (m *model) toolExecCmd(call providers.ToolCall) tea.Cmd {
 	return func() tea.Msg {
 		args := parseArgs(call.Arguments)
 
 		// Approval gate: check if this tool call needs user approval.
 		if m.approvalGate.RequiresApproval(call.Name) {
+			// Store the pending call so /approve can execute it later.
+			m.pendingCall = &call
 			return toolMsg{id: call.ID, name: call.Name, result: "", err: fmt.Errorf("approval required for tool %s — use /approve to confirm", call.Name)}
 		}
 

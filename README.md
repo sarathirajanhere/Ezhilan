@@ -1,18 +1,6 @@
 # Ezhilan
 
-An agent harness built to fix what Claude Code, Codex CLI, and friends get wrong — the harness layer between the model and your terminal.
-
-## The problem with current tools
-
-| Issue | Claude Code | Codex CLI | Ezhilan (target) |
-|-------|-------------|-----------|------------------|
-| Context thrashing above ~200–300k | Yes | Partial | Explicit context budget + selective summarization |
-| Subagent loops / black boxes | Yes | Yes | Subagent context inspector + checkpoint notes before respawn |
-| No tool-execution inspection | Limited | No | Expandable tool-call/output viewer |
-| No native edit tool | Yes | No | Read/write/multi-edit with read-before-write enforcement |
-| No persistent shell / fullscreen | Partial | No | Persistent PTY shell + fullscreen toggle |
-| Approval bugs / mid-run stops | Some | Yes | Granular approval policies, lossless resume |
-| Opaque model behavior | Some | Partial | Togglable thinking traces + per-turn cost meter |
+Ezhilan is a Go-native, model-agnostic agent harness with a command-line and terminal UI. It runs autonomous coding tasks in isolated worktrees, logs every turn and tool call to durable JSONL transcripts, and connects to MCP servers for extensibility. Built-in subagents, checkpoints, and an interactive setup wizard get you running in one command.
 
 ## Design principles
 
@@ -90,7 +78,7 @@ Not yet benchmarked:
 /ratelimit           show rate limit token status
 ```
 
-Subagents get checkpoint notes before respawn and are blocked when their context budget is exceeded — addressing the subagent loop / context thrashing problem that affects Claude Code and Codex CLI.
+Subagents get checkpoint notes before respawn and are blocked when their context budget is exceeded — addressing subagent loops and context thrashing.
 
 ## MCP server configuration
 
@@ -102,7 +90,7 @@ Create `.ezhilan/config/servers.json`:
     {
       "name": "filesystem",
       "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/home/sarathirajan"]
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/path/to/your/files"]
     },
     {
       "name": "remote-server",

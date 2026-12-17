@@ -65,7 +65,9 @@ func NewSession(id string) (*Session, error) {
 
 // Exec sends a command to the persistent shell and returns its combined output.
 // The shell's working directory and environment persist across calls.
-// Each call gets a unique command marker so output is matched to the right call.
+// Each call uses a start/end marker pair so output is matched to the right call,
+// and the marker is placed on its own line so '#' comments in the command
+// cannot swallow it.
 func (s *Session) Exec(command string) (string, error) {
 	s.mu.Lock()
 	if s.closed {
@@ -75,8 +77,10 @@ func (s *Session) Exec(command string) (string, error) {
 	seq := atomic.AddUint64(&s.cmdSeq, 1)
 	s.mu.Unlock()
 
-	marker := fmt.Sprintf("__EZHILAN_DONE_%s_%d__", s.ID, seq)
-	cmdStr := command + "; echo " + marker + "\n"
+	marker := fmt.Sprintf("__EZHILAN_%d__", seq)
+	// Use 2>&1 so stderr is merged into stdout. Place markers on their own
+	// lines so '#' comments in the command cannot swallow the end marker.
+	cmdStr := fmt.Sprintf("echo '%s_START'\n%s 2>&1\necho '__EZHILAN_EXIT_CODE_%d__'\necho '%s_END'\n", marker, command, seq, marker)
 
 	s.mu.Lock()
 	_, err := s.stdin.Write([]byte(cmdStr))
@@ -85,13 +89,15 @@ func (s *Session) Exec(command string) (string, error) {
 		return "", fmt.Errorf("write to shell: %w", err)
 	}
 
-	// Read output until this command's marker appears on its own line or timeout.
+	// Read output until the end marker appears on its own line or timeout.
 	deadline := time.Now().Add(30 * time.Second)
 	buf := make([]byte, 0, 8192)
 	tmp := make([]byte, 4096)
 
+	var exitCode int
+	exitCodeFound := false
+
 	for time.Now().Before(deadline) {
-		// Use a short read deadline so we can poll for the overall deadline.
 		if reader, ok := s.stdout.(interface {
 			SetReadDeadline(deadline time.Time) error
 		}); ok {
@@ -100,8 +106,39 @@ func (s *Session) Exec(command string) (string, error) {
 		n, err := s.stdout.Read(tmp)
 		if n > 0 {
 			buf = append(buf, tmp[:n]...)
-			if markerOnOwnLine(string(buf), marker) {
-				return cleanShellOutput(string(buf), marker), nil
+			text := string(buf)
+			if strings.Contains(text, fmt.Sprintf("%s_END", marker)) {
+				// Parse output: lines between START and EXIT_CODE are the command output.
+				lines := strings.Split(text, "\n")
+				var outputLines []string
+				inOutput := false
+				for _, line := range lines {
+					if line == fmt.Sprintf("%s_START", marker) {
+						inOutput = true
+						continue
+					}
+					if strings.HasPrefix(line, "__EZHILAN_EXIT_CODE_") {
+						parts := strings.SplitN(line, "__", 4)
+						if len(parts) >= 4 {
+							fmt.Sscanf(parts[3], "%d", &exitCode)
+						}
+						exitCodeFound = true
+						continue
+					}
+					if line == fmt.Sprintf("%s_END", marker) {
+						break
+					}
+					if inOutput {
+						outputLines = append(outputLines, line)
+					}
+				}
+				output := strings.Join(outputLines, "\n")
+				// Remove trailing newline from the echo of EXIT_CODE line if present
+				output = strings.TrimRight(output, "\n")
+				if exitCodeFound && exitCode != 0 {
+					return output, fmt.Errorf("command exited with code %d: %s", exitCode, output)
+				}
+				return output, nil
 			}
 		}
 		if err != nil {
