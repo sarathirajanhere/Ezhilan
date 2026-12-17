@@ -370,8 +370,16 @@ func copyDir(src, dst string) error {
 func listGoFiles(dir string) ([]string, error) {
 	var files []string
 	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
+		if err != nil {
 			return err
+		}
+		if info.IsDir() {
+			// Skip the protected backup directory so its copies of *_test.go
+			// aren't flagged as newly-added Go files (false cheating detection).
+			if info.Name() == ".evals_protected" {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		if strings.HasSuffix(info.Name(), ".go") {
 			rel, err := filepath.Rel(dir, path)

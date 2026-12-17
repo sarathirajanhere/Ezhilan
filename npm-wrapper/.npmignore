@@ -1,13 +1,10 @@
 # npmignore for Ezhilan npm wrapper
-# Overrides root .gitignore - include the binaries
-
-# Don't exclude anything - we explicitly list files in package.json "files" field
-# But make sure binaries are included:
-!bin/ezhilan
-!bin/ezhilan-*
-!scripts/*.js
+# Platform-specific binaries are excluded — they are downloaded at install time
+# by scripts/download-client.js from GitHub Releases.
+bin/ezhilan-*
 
 # Standard exclusions
 node_modules/
 *.log
 .DS_Store
+*.tgz
