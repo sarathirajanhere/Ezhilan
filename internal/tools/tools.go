@@ -51,10 +51,46 @@ func (WriteFile) Exec(args map[string]string) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := atomicWriteFile(path, []byte(content), 0o644); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("wrote %d bytes to %s", len(content), path), nil
+}
+
+// atomicWriteFile writes data to path atomically: write to a temp file in the
+// same directory, then rename over the target. This prevents readers from
+// seeing partially-written files if the process crashes mid-write.
+func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	// Create a temp file in the same directory so rename is atomic (same filesystem).
+	tmp, err := os.CreateTemp(dir, ".ezhilan-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	// Atomic rename over the target.
+	if err := os.Rename(tmpName, path); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
 
 // MultiEdit applies several edits to one file atomically: all succeed or none do.
@@ -106,7 +142,7 @@ func (MultiEdit) Exec(args map[string]string) (string, error) {
 	}
 
 	// All edits applied successfully — write atomically.
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := atomicWriteFile(path, []byte(content), 0o644); err != nil {
 		return "", fmt.Errorf("multi_edit: write file: %w", err)
 	}
 	return fmt.Sprintf("applied %d edit(s) to %s", len(edits), path), nil

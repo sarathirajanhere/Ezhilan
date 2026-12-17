@@ -160,12 +160,18 @@ func runTeamServe(dbPath, addr string) {
 		}
 		dbPath = home + "/.ezhilan/team.db"
 	}
-	srv, err := server.NewStoreAndServer(dbPath, addr)
+	apiKey := os.Getenv("EZHILAN_TEAM_API_KEY")
+	srv, err := server.NewStoreAndServer(dbPath, addr, apiKey)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "team-serve: create server: %v\n", err)
 		os.Exit(1)
 	}
 	log.Printf("Ezhilan Team Sync Server starting on %s (db: %s)", addr, dbPath)
+	if apiKey != "" {
+		log.Printf("API key auth: enabled (mutating routes require Authorization header)")
+	} else {
+		log.Printf("API key auth: disabled (set EZHILAN_TEAM_API_KEY to enable)")
+	}
 	if err := srv.Start(); err != nil {
 		fmt.Fprintf(os.Stderr, "team-serve: server stopped: %v\n", err)
 		os.Exit(1)

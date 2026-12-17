@@ -34,6 +34,13 @@ const finalBin = path.join(targetDir, 'bin', 'ezhilan');
 function download(url, dest) {
   return new Promise((resolve, reject) => {
     const req = https.get(url, (resp) => {
+      // Follow redirects (GitHub releases use 301/302 to user-provided URLs)
+      if (resp.statusCode >= 300 && resp.statusCode < 400 && resp.headers.location) {
+        const nextUrl = new URL(resp.headers.location, url).href;
+        resp.resume();
+        resolve(download(nextUrl, dest));
+        return;
+      }
       if (resp.statusCode !== 200) {
         resp.resume();
         reject(new Error(`Failed to download: HTTP ${resp.statusCode}`));

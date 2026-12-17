@@ -142,7 +142,8 @@ type model struct {
 	toolIter     int // current provider<->tool round-trip count
 	focusTree    bool // which panel has focus: true = file tree, false = chat
 	planningMode bool // true when in planning mode
-}
+	pendingCall   *providers.ToolCall // stored when a tool call awaits /approve
+	}
 
 // initialModel creates a new TUI model.
 // If sessionID is non-empty, it resumes that existing session.
@@ -551,11 +552,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 				}
 
-				// /approve: approve a pending tool call
+				// /approve: approve a pending tool call and execute it.
 				if text == "/approve" {
-					m.messages = append(m.messages, chatMessage{role: "system", content: "approval granted — retrying last tool call"})
-					return m, nil
-				}
+					if m.pendingCall != nil {
+						call := *m.pendingCall
+						m.pendingCall = nil
+						m.messages = append(m.messages, chatMessage{role: "system", content: "approval granted — executing " + call.Name})
+						return m, m.toolExecCmd(call)
+					}
+					m.messages = append(m.messages, chatMessage{role: "system", content: "no pending approval"})
+						return m, nil
+					}
 
 				// /retry: test retry with backoff
 				if text == "/retry" {
@@ -2096,7 +2103,7 @@ func (m model) continueToolLoop(msg toolMsg) tea.Cmd {
 }
 
 // executeToolCalls runs each tool call from the provider and returns results as toolMsgs.
-func (m model) executeToolCalls(calls []providers.ToolCall) tea.Cmd {
+func (m *model) executeToolCalls(calls []providers.ToolCall) tea.Cmd {
 	cmds := make([]tea.Cmd, 0, len(calls))
 	for _, call := range calls {
 		cmds = append(cmds, m.toolExecCmd(call))
@@ -2106,12 +2113,14 @@ func (m model) executeToolCalls(calls []providers.ToolCall) tea.Cmd {
 
 // toolExecCmd returns a tea.Cmd that executes one tool call using the model's registry.
 // Namespaced calls (e.g. "filesystem/read_file") route to MCP servers; others to native tools.
-func (m model) toolExecCmd(call providers.ToolCall) tea.Cmd {
+func (m *model) toolExecCmd(call providers.ToolCall) tea.Cmd {
 	return func() tea.Msg {
 		args := parseArgs(call.Arguments)
 
 		// Approval gate: check if this tool call needs user approval.
 		if m.approvalGate.RequiresApproval(call.Name) {
+			// Store the pending call so /approve can execute it later.
+			m.pendingCall = &call
 			return toolMsg{id: call.ID, name: call.Name, result: "", err: fmt.Errorf("approval required for tool %s — use /approve to confirm", call.Name)}
 		}
 

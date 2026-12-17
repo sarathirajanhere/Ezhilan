@@ -21,34 +21,78 @@ import (
 
 // Server is the team coordination server.
 type Server struct {
-	store *Store
-	hub   *Hub
-	addr  string
+	store   *Store
+	hub     *Hub
+	addr    string
+	apiKey  string // API key for authenticating requests (EZHILAN_TEAM_API_KEY env var)
 
 	// upgrader upgrades HTTP connections to WebSocket.
 	upgrader websocket.Upgrader
 }
 
 // NewServer creates a new server backed by the given store.
-func NewStoreAndServer(dbPath, addr string) (*Server, error) {
+// apiKey, if non-empty, requires Authorization: Bearer <apiKey> on all mutating routes.
+func NewStoreAndServer(dbPath, addr, apiKey string) (*Server, error) {
 	store, err := NewStore(dbPath)
 	if err != nil {
 		return nil, err
+	}
+	// Restrict WebSocket origins to same-origin or localhost in production.
+	// Allow all only when no API key is set (unauthenticated dev mode).
+	checkOrigin := func(r *http.Request) bool {
+		if apiKey == "" {
+			return true // unauthenticated dev mode: allow all origins
+		}
+		origin := r.Header.Get("Origin")
+		if origin == "" {
+			return true // no Origin header (e.g. curl, same-request)
+		}
+		// Allow localhost and same-origin
+		return origin == "http://localhost:"+addr || origin == "http://127.0.0.1:"+addr ||
+			origin == "https://localhost:"+addr || origin == "https://127.0.0.1:"+addr ||
+			r.Host == extractHost(origin)
 	}
 	return &Server{
 		store: store,
 		hub:   NewHub(store),
 		addr:  addr,
+		apiKey: apiKey,
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  1024,
 			WriteBufferSize: 1024,
-			CheckOrigin: func(r *http.Request) bool {
-				// Allow all origins for local development.
-				// In production, restrict to known origins.
-				return true
-			},
+			CheckOrigin:     checkOrigin,
 		},
 	}, nil
+}
+
+// extractHost returns the host portion of an Origin URL.
+func extractHost(origin string) string {
+	// Origin format: scheme://host[:port]
+	rest := origin
+	if i := strings.Index(rest, "://"); i >= 0 {
+		rest = rest[i+3:]
+	}
+	if i := strings.Index(rest, "/"); i >= 0 {
+		rest = rest[:i]
+	}
+	return rest
+}
+
+// requireAPIKey returns middleware that checks the Authorization: Bearer <key> header.
+func (s *Server) requireAPIKey(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.apiKey == "" {
+			next(w, r)
+			return
+		}
+		auth := r.Header.Get("Authorization")
+		expected := "Bearer " + s.apiKey
+		if auth != expected {
+			http.Error(w, "unauthorized: invalid or missing API key", http.StatusUnauthorized)
+			return
+		}
+		next(w, r)
+	}
 }
 
 // Store returns the underlying store.
@@ -67,30 +111,30 @@ func (s *Server) Start() error {
 
 	// REST API routes.
 	mux.HandleFunc("GET /api/v1/projects", s.handleListProjects)
-	mux.HandleFunc("POST /api/v1/projects", s.handleCreateProject)
+	mux.HandleFunc("POST /api/v1/projects", s.requireAPIKey(s.handleCreateProject))
 	mux.HandleFunc("GET /api/v1/projects/{id}", s.handleGetProject)
 	mux.HandleFunc("GET /api/v1/projects/{id}/events", s.handleListEvents)
 	mux.HandleFunc("GET /api/v1/projects/{id}/members", s.handleListMembers)
 	mux.HandleFunc("GET /api/v1/projects/{id}/presence", s.handlePresence)
 	mux.HandleFunc("GET /api/v1/projects/{id}/tasks", s.handleListTasks)
-	mux.HandleFunc("POST /api/v1/projects/{id}/tasks", s.handleCreateTask)
-	mux.HandleFunc("POST /api/v1/projects/{id}/tasks/{taskID}/claim", s.handleClaimTask)
+	mux.HandleFunc("POST /api/v1/projects/{id}/tasks", s.requireAPIKey(s.handleCreateTask))
+	mux.HandleFunc("POST /api/v1/projects/{id}/tasks/{taskID}/claim", s.requireAPIKey(s.handleClaimTask))
 	mux.HandleFunc("GET /api/v1/projects/{id}/decisions", s.handleListDecisions)
-	mux.HandleFunc("POST /api/v1/projects/{id}/decisions", s.handleCreateDecision)
+	mux.HandleFunc("POST /api/v1/projects/{id}/decisions", s.requireAPIKey(s.handleCreateDecision))
 	mux.HandleFunc("GET /api/v1/projects/{id}/file-intents", s.handleListFileIntents)
-	mux.HandleFunc("POST /api/v1/projects/{id}/file-intents", s.handleSetFileIntent)
-	mux.HandleFunc("DELETE /api/v1/projects/{id}/file-intents/{filePath}", s.handleClearFileIntent)
+	mux.HandleFunc("POST /api/v1/projects/{id}/file-intents", s.requireAPIKey(s.handleSetFileIntent))
+	mux.HandleFunc("DELETE /api/v1/projects/{id}/file-intents/{filePath}", s.requireAPIKey(s.handleClearFileIntent))
 	mux.HandleFunc("GET /api/v1/projects/{id}/pending-ops", s.handleListPendingOps)
-	mux.HandleFunc("POST /api/v1/projects/{id}/pending-ops", s.handleCreatePendingOp)
-	mux.HandleFunc("DELETE /api/v1/projects/{id}/pending-ops/{opID}", s.handleDeletePendingOp)
+	mux.HandleFunc("POST /api/v1/projects/{id}/pending-ops", s.requireAPIKey(s.handleCreatePendingOp))
+	mux.HandleFunc("DELETE /api/v1/projects/{id}/pending-ops/{opID}", s.requireAPIKey(s.handleDeletePendingOp))
 	mux.HandleFunc("GET /api/v1/projects/{id}/worktrees", s.handleListWorktrees)
-	mux.HandleFunc("POST /api/v1/projects/{id}/worktrees", s.handleCreateWorktree)
+	mux.HandleFunc("POST /api/v1/projects/{id}/worktrees", s.requireAPIKey(s.handleCreateWorktree))
 	mux.HandleFunc("GET /api/v1/projects/{id}/handoffs", s.handleListHandoffs)
-	mux.HandleFunc("POST /api/v1/projects/{id}/handoffs", s.handleCreateHandoff)
-	mux.HandleFunc("POST /api/v1/handoffs/{id}/accept", s.handleAcceptHandoff)
-	mux.HandleFunc("POST /api/v1/projects/{id}/interface-announce", s.handleInterfaceAnnounce)
+	mux.HandleFunc("POST /api/v1/projects/{id}/handoffs", s.requireAPIKey(s.handleCreateHandoff))
+	mux.HandleFunc("POST /api/v1/handoffs/{id}/accept", s.requireAPIKey(s.handleAcceptHandoff))
+	mux.HandleFunc("POST /api/v1/projects/{id}/interface-announce", s.requireAPIKey(s.handleInterfaceAnnounce))
 	mux.HandleFunc("GET /api/v1/invite/{code}/validate", s.handleValidateInvite)
-	mux.HandleFunc("POST /api/v1/projects/{id}/invite", s.requireRole(s.handleCreateInvite, "lead"))
+	mux.HandleFunc("POST /api/v1/projects/{id}/invite", s.requireAPIKey(s.requireRole(s.handleCreateInvite, "lead")))
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 
 	// WebSocket endpoint for real-time presence and events.
