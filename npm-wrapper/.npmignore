@@ -1,0 +1,10 @@
+# npmignore for Ezhilan npm wrapper
+# Platform-specific binaries are excluded — they are downloaded at install time
+# by scripts/download-client.js from GitHub Releases.
+bin/ezhilan-*
+
+# Standard exclusions
+node_modules/
+*.log
+.DS_Store
+*.tgz
