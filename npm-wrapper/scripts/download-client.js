@@ -14,7 +14,7 @@ const REPO = 'sarathirajanhere/Ezhilan';
 const BIN_NAME = `ezhilan-${os.platform()}-${os.arch()}`;
 const DOWNLOAD_URL = `https://github.com/${REPO}/releases/download/v${VERSION}/${BIN_NAME}`;
 
-const targetDir = path.dirname(require.resolve('@sarathirajanhere/ezhilan/package.json'));
+const targetDir = path.resolve(__dirname, '..');
 const targetBin = path.join(targetDir, 'bin', BIN_NAME);
 const finalBin = path.join(targetDir, 'bin', 'ezhilan');
 
@@ -52,9 +52,24 @@ async function main() {
     console.log('  1. ezhilan setup   # configure your API key and preferences');
     console.log('  2. ezhilan run     # start the agent harness');
   } catch (err) {
+    // Fallback: use a locally-built binary if present (development mode)
+    const fs = require('fs');
+    if (fs.existsSync(targetBin)) {
+      fs.chmodSync(targetBin, 0o755);
+      fs.copyFileSync(targetBin, finalBin);
+      fs.chmodSync(finalBin, 0o755);
+      console.log(`\n⚠️  GitHub download failed (${err.message}), using local binary instead.`);
+      console.log(`✅ Ezhilan installed at ${finalBin}`);
+      console.log('\nNext steps:');
+      console.log('  1. ezhilan setup   # configure your API key and preferences');
+      console.log('  2. ezhilan run     # start the agent harness');
+      return;
+    }
     console.error(`\n❌ Failed to download Ezhilan binary: ${err.message}`);
     console.error('\nMake sure a release exists at:');
     console.error(`  https://github.com/${REPO}/releases/tag/v${VERSION}`);
+    console.error('\nOr build locally:');
+    console.error('  GOOS=linux GOARCH=amd64 go build -o npm-wrapper/bin/ezhilan-linux-x64 ./cmd/ezhilan');
     process.exit(1);
   }
 }
