@@ -1,3 +1,5 @@
+version: 2
+
 project_name: ezhilan
 
 # Build configuration — produces binaries for Linux, macOS, and Windows
@@ -36,10 +38,6 @@ archives:
 checksum:
   name_template: "checksums.txt"
 
-# Snapshot naming for development builds
-snapshot:
-  name_template: "{{ .Tag }}-snapshot"
-
 # Changelog generation
 changelog:
   sort: asc
@@ -52,4 +50,3 @@ changelog:
 
 # No Homebrew tap — npm is the distribution channel
 brews: []
-scoop: []
