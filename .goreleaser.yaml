@@ -48,5 +48,11 @@ changelog:
       - '^Merge pull request:'
       - '^Merge branch:'
 
+# Release settings — publish as a proper release (not a draft)
+release:
+  github:
+    owner: sarathirajanhere
+    name: Ezhilan
+
 # No Homebrew tap — npm is the distribution channel
 brews: []
